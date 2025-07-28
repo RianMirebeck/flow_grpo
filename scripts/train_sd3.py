@@ -5,6 +5,7 @@ import datetime
 from concurrent import futures
 import time
 import json
+import hashlib
 from absl import app, flags
 from accelerate import Accelerator
 from ml_collections import config_flags
@@ -165,17 +166,17 @@ def calculate_zero_std_ratio(prompts, gathered_rewards):
     
     return zero_std_ratio, prompt_std_devs.mean()
 
+def create_generator(prompts, base_seed):
+    generators = []
+    for prompt in prompts:
+        # Use a stable hash (SHA256), then convert it to an integer seed
+        hash_digest = hashlib.sha256(prompt.encode()).digest()
+        prompt_hash_int = int.from_bytes(hash_digest[:4], 'big')  # Take the first 4 bytes as part of the seed
+        seed = (base_seed + prompt_hash_int) % (2**31) # Ensure the number is within a valid range
+        gen = torch.Generator().manual_seed(seed)
+        generators.append(gen)
+    return generators
 
-def get_sigmas(noise_scheduler, timesteps, accelerator, n_dim=4, dtype=torch.float32):
-    sigmas = noise_scheduler.sigmas.to(device=accelerator.device, dtype=dtype)
-    schedule_timesteps = noise_scheduler.timesteps.to(accelerator.device)
-    timesteps = timesteps.to(accelerator.device)
-    step_indices = [(schedule_timesteps == t).nonzero().item() for t in timesteps]
-
-    sigma = sigmas[step_indices].flatten()
-    while len(sigma.shape) < n_dim:
-        sigma = sigma.unsqueeze(-1)
-    return sigma
         
 def compute_log_prob(transformer, pipeline, sample, j, embeds, pooled_embeds, config):
     if config.train.cfg:
@@ -634,6 +635,10 @@ def main(_):
             ).input_ids.to(accelerator.device)
 
             # sample
+            if config.sample.same_latent:
+                generator = create_generator(prompts, base_seed=epoch*10000+i)
+            else:
+                generator = None
             with autocast():
                 with torch.no_grad():
                     images, latents, log_probs = pipeline_with_logprob(
@@ -648,6 +653,7 @@ def main(_):
                         height=config.resolution,
                         width=config.resolution, 
                         noise_level=config.sample.noise_level,
+                        generator=generator
                 )
 
             latents = torch.stack(
@@ -875,7 +881,7 @@ def main(_):
                             if config.train.beta > 0:
                                 with torch.no_grad():
                                     with transformer.module.disable_adapter():
-                                        prev_sample_ref, log_prob_ref, prev_sample_mean_ref, std_dev_t_ref = compute_log_prob(transformer, pipeline, sample, j, embeds, pooled_embeds, config)
+                                        _, _, prev_sample_mean_ref, _ = compute_log_prob(transformer, pipeline, sample, j, embeds, pooled_embeds, config)
 
                         # grpo logic
                         advantages = torch.clamp(
