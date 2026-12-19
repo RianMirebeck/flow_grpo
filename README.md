@@ -482,3 +482,12 @@ If you find Flow-DPO useful for your research or projects, we would greatly appr
   year={2025}
 }
 ```
+
+
+## 💡 Notes
+For research & learning only. Model outputs are not guaranteed correct.
+## 🤝 Contributing
+PRs for prompt optimization and bug fixes are welcome.
+## 📄 License
+![License-MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+[MIT](https://opensource.org/licenses/MIT)
